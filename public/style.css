@@ -4,3 +4,16 @@ select{font:12px monospace;color:#d7e9e7;background:#132736;border:1px solid #64
 #sharedFuel{position:fixed;right:46px;bottom:182px;width:260px;padding:12px 14px;border:1px solid #57736566;background:#071b22d9;border-radius:4px;text-shadow:0 1px 4px #000}.fuelHeading{display:flex;justify-content:space-between;gap:12px;align-items:center;font:8px monospace;letter-spacing:.1em;color:#b9d7cf}.fuelHeading strong{font:17px monospace;color:#d6efda}#sharedFuelTrack{position:relative;height:10px;background:#6f927733;margin:10px 0 8px;border-radius:2px;overflow:hidden}#sharedFuelFill{display:block;height:100%;width:100%;background:#a2cdb2;transition:width .2s}#reserveMark{position:absolute;left:10%;top:0;bottom:0;width:2px;background:#ffd494;box-shadow:0 0 4px #000}#reserveLabel{font:7px monospace;color:#a7b9b6;letter-spacing:.08em}#sharedFuel.low{border-color:#d9a269}#sharedFuel.low #sharedFuelFill{background:#e5b379}.controller #sharedFuel{position:static;inset:auto;width:auto;margin:16px 18px 0;max-width:none}.controller #sharedFuelTrack{height:12px}.controller #sharedFuel .fuelHeading{font-size:9px}.controller #sharedFuel .fuelHeading strong{font-size:18px}#sound:disabled{opacity:.75;cursor:default;color:#b8d7c6;background:#102b2b;border-color:#52726366}@media(max-width:950px){body:not(.controller) #sharedFuel{right:23px;bottom:248px;width:235px}body:not(.controller) #crewStatus{bottom:195px}}@media(max-width:500px){body:not(.controller) #sharedFuel{left:23px;right:23px;width:auto;bottom:242px}}
 
 #practice{display:block;margin-top:12px}.systemCard{background:#0c2330;padding:14px;margin:14px 0;border:1px solid #355264}.systemCard h3{font-size:12px}.routeChoices small{display:block;margin-top:7px}#previewResult{font-size:13px;line-height:1.6}#comms p{font-size:12px}
+
+#pairing {
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow: auto;
+}
+#crewQr {
+  display: block;
+  width: min(192px, 100%);
+  height: auto;
+  margin: 12px 0;
+  image-rendering: pixelated;
+}

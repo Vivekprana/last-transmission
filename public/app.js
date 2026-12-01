@@ -1,4 +1,5 @@
 import {FlightAudio} from './audio.js';
+import {qrcode} from './vendor/qrcode-generator.js';
 const $=id=>document.getElementById(id),q=new URLSearchParams(location.search),controller=q.has('controller'),roles=['pilot','navigator','engineer'],audio=new FlightAudio();let role=roles.includes(q.get('role'))?q.get('role'):'pilot',room=q.get('room')?.toUpperCase(),token=null,host=null,state=null,channel=null,lastUpdate=0,busy=false,scene=null,throttle=.86,pointer=null,draftMode='steady',preview=null,previewBusy=false,previewAt=0,draftReady=false;const stick={yaw:0,pitch:0};
 if(controller){document.body.classList.add('controller');$('introLabel').textContent='CREW STATION';$('introTitle').textContent='Take your station.';$('introText').textContent='Enter the flight code shown on the central window. Every empty seat is run by the game AI.';$('create').hidden=true;$('practice').hidden=true;$('joinLabel').textContent='JOIN CREW';$('joinRoleLabel').hidden=false;$('joinRole').value=role;$('roleSelect').value=role;$('pilotEntry').hidden=true;$('sound').hidden=true;$('volumeLabel').hidden=true;$('full').hidden=true;$('pilotPanel').hidden=false;}
 const toast=t=>{$('toast').textContent=t;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',4000);};
@@ -11,7 +12,21 @@ async function claim(){if(!controller)return;try{const saved=sessionStorage.getI
 async function release(){if(!token)return;const old=token;token=null;sessionStorage.removeItem('crew-'+room+'-'+role);clearStick();$('pilotState').textContent='GAME AI ACTIVE';$('claim').hidden=false;try{await api('release',{id:room,token:old});}catch(e){toast(e.message);}}$('release').onclick=release;
 $('roleSelect').onchange=async e=>{const next=e.target.value;if(next===role)return;const saved=sessionStorage.getItem('crew-'+room+'-'+next);if(state?.crew[next].mode==='human'&&!saved){toast('That station already has a human crew member.');e.target.value=role;return;}await release();role=next;draftReady=false;roleView();history.replaceState(null,'','?room='+room+'&controller=1&role='+role);await claim();};
 async function action(path){if(!token&&!host)return toast('Use a connected crew station or the mission host.');try{await api(path,{id:room,token,host,practice:path==='reset'&&state?.practice===true});}catch(e){toast(e.message);}}$('launch').onclick=() =>action('launch');$('hostLaunch').onclick=()=>action('launch');function reset(){throttle=.86;$('lever').value=86;draftReady=false;clearStick();action('reset');}$('reset').onclick=reset;$('hostReset').onclick=reset;
-function pair(selectedRole='pilot'){$('phoneUrl').value=location.origin+'/?room='+room+'&controller=1&role='+selectedRole;$('pairCode').textContent=room;$('pairing').hidden=false;}$('phone').onclick=()=>pair();document.querySelectorAll('[data-crew]').forEach(b=>b.onclick=()=>pair(b.dataset.crew));$('closePair').onclick=()=>$('pairing').hidden=true;$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('phoneUrl').value);toast('Crew station link copied.');}catch{toast('Select and copy the station address.');}};
+function pair(selectedRole) {
+  const url = new URL('/', location.origin);
+  url.searchParams.set('room', room);
+  url.searchParams.set('controller', '1');
+  if (selectedRole) url.searchParams.set('role', selectedRole);
+
+  const code = qrcode(0, 'M');
+  code.addData(url.href);
+  code.make();
+  $('crewQr').src = code.createDataURL(6, 24);
+  $('phoneUrl').value = url.href;
+  $('pairCode').textContent = room;
+  $('pairing').hidden = false;
+}
+$('phone').onclick=()=>pair();document.querySelectorAll('[data-crew]').forEach(b=>b.onclick=()=>pair(b.dataset.crew));$('closePair').onclick=()=>$('pairing').hidden=true;$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('phoneUrl').value);toast('Crew station link copied.');}catch{toast('Select and copy the station address.');}};
 $('sound').onclick=async()=>{try{await audio.enable();$('sound').textContent='SOUND ENABLED';$('sound').disabled=true;if(state)audio.update(state);}catch(e){toast(e.message);}};$('volume').oninput=()=>audio.setVolume(Number($('volume').value)/100);$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{toast('Use your browser fullscreen command.');}};
 function drawStick(x=0,y=0){$('knob').style.transform=`translate(calc(-50% + ${x}px),calc(-50% + ${y}px))`;}
 function clearStick(){pointer=null;stick.yaw=stick.pitch=0;drawStick();$('yawAccessible').value=$('pitchAccessible').value=0;}
@@ -29,4 +44,10 @@ function update(){const s=state,error=Math.hypot(s.pitch,s.yaw),human=Object.val
 if(controller&&!draftReady){draftReady=true;if(role==='pilot'){throttle=['briefing','orbit','departure','complete'].includes(s.phase)?0:(s.throttle??.86);$('lever').value=Math.round(throttle*100);$('leverValue').textContent=Math.round(throttle*100)+'%';}}
 if(controller&&role==='navigator'&&performance.now()-previewAt>2000)previewPlan();
 let warning='';if(s.phase==='complete')warning='DEPARTURE SUCCESS / RESERVE INTACT';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(s.departure.dv>=.348)warning='CUT THRUST NOW / TARGET REACHED';else if(s.systems.fault&&!s.systems.isolatedA)warning='COOLANT LEAK / ENGINEER ACTION REQUIRED';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(['ascent','insertion'].includes(s.phase)){if(s.fuel<=s.engineering.reserve)warning='PROTECTED FUEL RESERVE / ENGINE CUTOFF';else if(s.engineTemp>95)warning='ENGINE OVERHEAT / THRUST LIMITED';else if(s.stress>65)warning='CRITICAL DEVIATION / RECOVER NOW';else if(error>8)warning='COUNTER THE DRIFT / RETURN TO GUIDANCE';else if(s.time>115&&s.time<122)warning='STAGE SEPARATION / CORRECT ATTITUDE';else if(s.q>25)warning='MAX-Q / HOLD STEADY';}$('callout').textContent=warning;if(controller&&role==='navigator')map();}
-function frame(now){requestAnimationFrame(frame);scene?.draw(state,now);if(state&&now-lastUpdate>2500){$('callout').textContent='WINDOW CONNECTION INTERRUPTED / CREW SIMULATION CONTINUES';if(!controller)audio.update({...state,linkLost:true});}}requestAnimationFrame(frame);roleView();if(room)connect();
+function frame(now){requestAnimationFrame(frame);scene?.draw(state,now);if(state&&now-lastUpdate>2500){$('callout').textContent='WINDOW CONNECTION INTERRUPTED / CREW SIMULATION CONTINUES';if(!controller)audio.update({...state,linkLost:true});}}requestAnimationFrame(frame);roleView();
+if (controller && room && !q.has('role')) {
+  $('room').value = room;
+  $('introText').textContent = 'Choose your crew station for this flight.';
+} else if (room) {
+  connect();
+}
