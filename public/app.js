@@ -39,11 +39,87 @@ async function previewPlan(){if(role!=='navigator'||!token||previewBusy)return;p
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{draftMode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('selected',x===b));previewPlan();});$('burnDelay').oninput=()=>{$('delayValue').textContent=$('burnDelay').value+' seconds';previewAt=0;};
 $('commitCourse').onclick=async()=>{try{await api('navigation',planBody());toast('Maneuver committed. Coordinate engine configuration and cutoff.');}catch(e){toast(e.message);}};
 document.querySelectorAll('[data-system]').forEach(b=>b.onclick=async()=>{try{await api('engineering',{id:room,token,action:b.dataset.system});toast('System command applied.');}catch(e){toast(e.message);}});
+async function setAscentCourse(choice) {
+  try {
+    await api('ascent-course',{id:room,token,...choice});
+    toast(choice.altitude ? 'Parking orbit shared with the crew.' : 'Course decision shared with the crew.');
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+const orbitButtons=document.querySelectorAll('[data-orbit]');
+const correctionButtons=document.querySelectorAll('[data-pitch]');
+orbitButtons.forEach(button=>button.onclick=()=>setAscentCourse({altitude:Number(button.dataset.orbit)}));
+correctionButtons.forEach(button=>button.onclick=()=>setAscentCourse({
+  pitch:Number(button.dataset.pitch),window:state.ascent.window
+}));
+
+function flightTime(seconds) {
+  return 'T+'+Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
+}
+
+function correctionCall(s) {
+  const correction=s.navigation.correction;
+  if (!correction || correction.pitch===0 || s.time>=correction.start+12) return '';
+  const direction=correction.pitch<0?'DOWN':'UP';
+  return 'NAVIGATOR: PITCH '+direction+' 3° · '+Math.ceil(correction.start+12-s.time)+'s';
+}
+
+function updateAscentNavigation(s) {
+  const {window,next,forecast}=s.ascent;
+  const committed=window!==undefined && s.navigation.correction?.window===window;
+  const canCorrect=window!==undefined && !committed && ['ascent','insertion'].includes(s.phase);
+  $('orbitOptions').hidden=s.phase!=='pad';
+  $('ascentTarget').textContent='Parking orbit target: '+s.navigation.altitude+' km';
+  orbitButtons.forEach(button=>{
+    button.disabled=!token;
+    button.classList.toggle('selected',Number(button.dataset.orbit)===s.navigation.altitude);
+  });
+  $('courseForecast').hidden=!forecast;
+  if (forecast) {
+    const {predicted,reference,time}=forecast;
+    $('ascentProjection').textContent=flightTime(time)+' · '+predicted.altitude.toFixed(1)+' km altitude · '+(predicted.speed*1000).toFixed(0)+' m/s sideways';
+    let deviation='';
+    if (reference) {
+      const altitude=predicted.altitude-reference.altitude;
+      const speed=(predicted.speed-reference.speed)*1000;
+      const trend=(value,threshold,label,unit,digits)=>Math.abs(value)<threshold ?
+        label+' on plan' : Math.abs(value).toFixed(digits)+' '+unit+' '+(value<0?'below':'above')+' planned '+label;
+      deviation=trend(altitude,2,'altitude','km',1)+' · '+trend(speed,60,'sideways speed','m/s',0);
+    }
+    $('ascentDeviation').textContent=predicted.phase==='aborted'?'Current forecast loses the trajectory. '+deviation:deviation;
+  }
+  $('courseCorrections').hidden=!canCorrect;
+  correctionButtons.forEach(button=>{
+    button.disabled=!token;
+    button.classList.toggle('selected',canCorrect && forecast?.window===window &&
+      forecast.recommendation===Number(button.dataset.pitch));
+  });
+  const call=correctionCall(s);
+  $('courseStatus').textContent=s.phase==='aborted' ? 'Flight aborted. Reset to plan another ascent.' :
+    call || (committed ? 'Course decision logged.' : canCorrect ?
+      'Correction window open · '+Math.ceil(window+20-s.time)+'s left. Highlighted option best matches the plan.' :
+      next===undefined?'Final correction window closed.':'Next correction window opens at '+flightTime(next)+'.');
+}
+
 function map(){if(!controller||role!=='navigator'||!state)return;const c=$('navMap'),ctx=c.getContext('2d'),w=c.clientWidth||500,h=250,dpr=Math.min(devicePixelRatio||1,2);c.width=w*dpr;c.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#07151f';ctx.fillRect(0,0,w,h);const x=v=>42+v/120*(w-55),y=v=>h-28-v/420*(h-50);ctx.fillStyle='#123e3c';ctx.fillRect(x(20),20,x(110)-x(20),h-48);ctx.font='10px monospace';ctx.fillStyle='#a4bec9';for(const v of [0,100,200,350]){ctx.fillText(v+'',3,y(v));ctx.strokeStyle=v===350?'#9fbc8a':'#28414f';ctx.beginPath();ctx.moveTo(40,y(v));ctx.lineTo(w-10,y(v));ctx.stroke();}for(const t of [0,20,60,110])ctx.fillText(t+'s',x(t),h-8);function line(ps,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(x(p[0]),y(p[1])):ctx.moveTo(x(p[0]),y(p[1])));ctx.stroke();}line(preview?.points||[],'#e3bc76');line(state.departure.history,'#72d0d4');ctx.fillStyle='#d6e4da';ctx.fillText('350 m/s / window 20–110s',48,15);}
 function update(){const s=state,error=Math.hypot(s.pitch,s.yaw),human=Object.values(s.crew).filter(c=>c.mode==='human').length;$('status').textContent=({pad:'CREW READY / CHOOSE YOUR SEATS',countdown:'LAUNCH COUNTDOWN',ascent:'ASCENT / EARTH',insertion:'ORBIT INSERTION',briefing:'DEPARTURE PRACTICE / READY',departure:'DEPARTURE BURN',complete:'DEPARTURE CONFIRMED',orbit:'PARKING ORBIT / DEPARTURE',aborted:'TRAJECTORY LOST'})[s.phase];$('chapter').textContent=s.altitude>100?'02 / ORBIT INSERTION':'01 / EARTH LAUNCH';$('instruction').textContent=s.phase==='pad'?'Join any station, or start with the AI crew. All seats are optional.':'Navigator sets the course. Engineer supplies capability. Pilot flies the guidance.';$('message').textContent=s.message;$('countdown').textContent=s.phase==='countdown'?Math.ceil(s.countdown):'';$('altitude').textContent=s.altitude.toFixed(s.altitude<10?2:1)+' km';$('speed').textContent=Math.hypot(s.speed,s.radial).toFixed(2)+' km/s';$('throttle').textContent=Math.round(s.throttle*100)+'%';$('deviation').textContent=error.toFixed(1)+'°';$('time').textContent=s.phase==='pad'||s.phase==='countdown'?'T−'+Math.ceil(s.countdown).toString().padStart(2,'0'):'T+'+Math.floor(s.time/60).toString().padStart(2,'0')+':'+Math.floor(s.time%60).toString().padStart(2,'0');$('launch').textContent=s.phase==='briefing'?'START DEPARTURE ENCOUNTER':'INITIATE COUNTDOWN';$('launch').disabled=!['pad','briefing'].includes(s.phase)||!token;$('reset').disabled=!token;$('hostLaunch').disabled=!['pad','briefing'].includes(s.phase)||!host;$('hostReset').disabled=!host;$('progress').style.width=(s.phase==='orbit'?100:Math.min(95,s.altitude/s.navigation.altitude*55+s.speed/7.8*40))+'%';$('milestone').textContent='TARGET '+s.navigation.altitude+' KM / '+s.navigation.profile.toUpperCase();$('windowPilot').textContent=human+' HUMAN / '+(3-human)+' GAME AI';document.querySelectorAll('[data-crew]').forEach(b=>{const mode=s.crew[b.dataset.crew].mode;b.textContent=b.dataset.crew.toUpperCase()+' / '+(mode==='human'?'HUMAN':'GAME AI');b.classList.toggle('human',mode==='human');});$('pitchError').textContent=s.pitch.toFixed(1)+'°';$('yawError').textContent=s.yaw.toFixed(1)+'°';$('pilotStress').textContent=Math.round(s.stress||0)+'%';$('stressText').textContent='FLIGHT STRESS / '+Math.round(s.stress||0)+'%';$('stressBar').style.width=(s.stress||0)+'%';document.body.classList.toggle('danger',(s.stress||0)>35);$('flightMarker').style.left=Math.max(7,Math.min(93,50-s.yaw*1.15))+'%';$('flightMarker').style.top=Math.max(20,Math.min(75,48+s.pitch*1.15))+'%';$('fuelReading').textContent=s.fuel.toFixed(1)+'%';const fuel=Math.max(0,Math.min(100,s.fuel)),reserve=s.engineering.reserve;$('sharedFuelValue').textContent=fuel.toFixed(1)+'%';$('sharedFuelFill').style.width=fuel+'%';$('reserveMark').style.left=reserve+'%';$('reserveLabel').textContent=reserve+'% RESERVE'+(s.departure.enteredAt!==null?' · '+(s.departure.dv*1000).toFixed(0)+'/350 m/s · '+(s.phase==='complete'?'SUCCESS':s.phase==='aborted'?'FAILED':Math.max(0,110-s.departure.time).toFixed(0)+'s LEFT'):'');$('sharedFuelTrack').setAttribute('aria-valuenow',fuel.toFixed(1));$('sharedFuelTrack').setAttribute('aria-valuetext',fuel.toFixed(1)+' percent fuel remaining; '+reserve+' percent protected reserve');$('sharedFuel').classList.toggle('low',fuel<=reserve+10);$('tempReading').textContent=s.engineTemp.toFixed(1)+'°C';$('availableReading').textContent=Math.round((s.availableThrust??s.engineering.cap)*100)+'%';const e=s.departure,x=s.systems,inBurn=e.enteredAt!==null;$('navSummary').textContent=(e.plan?'Committed: '+e.plan.mode+' / start T+'+(e.plan.startAt-e.enteredAt).toFixed(0)+'s. ':'No maneuver committed. ')+(preview?.assumption||'Preview holds current equipment configuration constant.');$('loopA').textContent='Pressure '+x.pressureA+'% · coolant '+x.coolant.toFixed(0)+'% · '+(x.isolatedA?'ISOLATED':x.fault?'LEAK DETECTED':'NORMAL');$('loopB').textContent='Flow '+x.flowB.toFixed(0)+'% · '+(x.backupB?'ONLINE':'STANDBY');$('engSummary').textContent='Active configuration: '+x.power.toUpperCase()+'. Boost pulse '+x.burst.toFixed(0)+'/18s. Isolate a leaking loop to stop coolant loss, then activate backup cooling. Tell the navigator when capability changes.';document.querySelectorAll('[data-system]').forEach(b=>{b.disabled=!token||role!=='engineer'||!x.fault;b.classList.toggle('selected',b.dataset.system===(x.power==='eco'?'powerEco':'powerBoost'));});$('commitCourse').disabled=!token||!['briefing','orbit','departure'].includes(s.phase);if(inBurn){$('chapter').textContent='03 / DEPARTURE WINDOW';$('instruction').textContent=s.phase==='complete'?'Departure maneuver confirmed. Reserve intact.':s.phase==='aborted'?s.message:e.dv*1000>=348?'PILOT: CUT THRUST NOW':'350 m/s required · 25% fuel reserve · coordinate plan, cooling and thrust.';$('milestone').textContent=(e.dv*1000).toFixed(0)+' / 350 m/s · WINDOW '+Math.max(0,110-e.time).toFixed(0)+'s LEFT';$('progress').style.width=Math.min(100,e.dv/.35*100)+'%';$('message').textContent=s.comms.slice(0,3).map(c=>c.who+': '+c.text).join(' / ');$('pilotHint').textContent=e.plan?'PLAN '+e.plan.mode.toUpperCase()+' · start '+Math.max(0,e.plan.startAt-s.time).toFixed(0)+'s · recommended thrust '+Math.round((s.recommendedThrust??0)*100)+'%. Follow burn timing; cut at 350 m/s.':'Hold zero thrust. Await navigator plan and engineer capability.';}
 if(controller&&!draftReady){draftReady=true;if(role==='pilot'){throttle=['briefing','orbit','departure','complete'].includes(s.phase)?0:(s.throttle??.86);$('lever').value=Math.round(throttle*100);$('leverValue').textContent=Math.round(throttle*100)+'%';}}
-if(controller&&role==='navigator'&&performance.now()-previewAt>2000)previewPlan();
-let warning='';if(s.phase==='complete')warning='DEPARTURE SUCCESS / RESERVE INTACT';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(s.departure.dv>=.348)warning='CUT THRUST NOW / TARGET REACHED';else if(s.systems.fault&&!s.systems.isolatedA)warning='COOLANT LEAK / ENGINEER ACTION REQUIRED';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(['ascent','insertion'].includes(s.phase)){if(s.fuel<=s.engineering.reserve)warning='PROTECTED FUEL RESERVE / ENGINE CUTOFF';else if(s.engineTemp>95)warning='ENGINE OVERHEAT / THRUST LIMITED';else if(s.stress>65)warning='CRITICAL DEVIATION / RECOVER NOW';else if(error>8)warning='COUNTER THE DRIFT / RETURN TO GUIDANCE';else if(s.time>115&&s.time<122)warning='STAGE SEPARATION / CORRECT ATTITUDE';else if(s.q>25)warning='MAX-Q / HOLD STEADY';}$('callout').textContent=warning;if(controller&&role==='navigator')map();}
+const ascentPhase=['pad','countdown','ascent','insertion'].includes(s.phase) || (s.phase==='aborted'&&!inBurn);
+$('ascentNavigation').hidden=!ascentPhase;
+$('departureNavigation').hidden=ascentPhase;
+if (controller && role==='navigator') {
+  if (ascentPhase) updateAscentNavigation(s);
+  else {
+    if (performance.now()-previewAt>2000) previewPlan();
+    map();
+  }
+}
+const navCall=ascentPhase && s.phase!=='aborted' ? correctionCall(s) : '';
+if (ascentPhase) $('pilotHint').textContent=navCall || 'Center the guidance ring on the big screen. Correct gently: the ship keeps rotating after you release.';
+if (navCall) $('message').textContent=navCall+' · Follow the updated guidance marker.';
+let warning='';if(s.phase==='complete')warning='DEPARTURE SUCCESS / RESERVE INTACT';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(s.departure.dv>=.348)warning='CUT THRUST NOW / TARGET REACHED';else if(s.systems.fault&&!s.systems.isolatedA)warning='COOLANT LEAK / ENGINEER ACTION REQUIRED';else if(s.phase==='aborted')warning='RESET TO TRY AGAIN';else if(['ascent','insertion'].includes(s.phase)){if(s.fuel<=s.engineering.reserve)warning='PROTECTED FUEL RESERVE / ENGINE CUTOFF';else if(s.engineTemp>95)warning='ENGINE OVERHEAT / THRUST LIMITED';else if(s.stress>65)warning='CRITICAL DEVIATION / RECOVER NOW';else if(error>8)warning='COUNTER THE DRIFT / RETURN TO GUIDANCE';else if(s.time>115&&s.time<122)warning='STAGE SEPARATION / CORRECT ATTITUDE';else if(s.q>25)warning='MAX-Q / HOLD STEADY';}$('callout').textContent=warning;}
 function frame(now){requestAnimationFrame(frame);scene?.draw(state,now);if(state&&now-lastUpdate>2500){$('callout').textContent='WINDOW CONNECTION INTERRUPTED / CREW SIMULATION CONTINUES';if(!controller)audio.update({...state,linkLost:true});}}requestAnimationFrame(frame);roleView();
 if (controller && room && !q.has('role')) {
   $('room').value = room;
